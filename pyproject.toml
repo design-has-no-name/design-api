@@ -1,0 +1,144 @@
+[project]
+name = "design-api"
+version = "0.1.0"
+description = "Backend service for an opinionated, agentic system design tool."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic>=2",
+    "pydantic-settings>=2",
+    "sqlalchemy[asyncio]>=2",
+    "alembic",
+    "asyncpg",
+    "redis",
+    "litellm",
+    "httpx",
+    # Starlette <1.0.1 is vulnerable to PYSEC-2026-161 / CVE-2026-48710.
+    # Keep google-adk out of runtime deps until its latest line supports this.
+    "starlette>=1.0.1",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.2.0",
+    "ruff",
+    "mypy",
+    "import-linter",
+    "bandit",
+    "pip-audit",
+    "pytest",
+    "pytest-asyncio",
+    "pytest-cov",
+    "pre-commit",
+]
+
+# ---------------------------------------------------------------------------
+# Ruff: linting, formatting, complexity, docstrings, async, security subset.
+# Function length and complexity are HARD failures. File length is a non-failing
+# warning surfaced for the reviewer's depth question (see ENGINEERING.md §9).
+# ---------------------------------------------------------------------------
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E", "W",      # pycodestyle
+    "F",           # pyflakes
+    "I",           # isort
+    "B",           # flake8-bugbear
+    "UP",          # pyupgrade
+    "S",           # flake8-bandit (security subset)
+    "SIM",         # flake8-simplify
+    "RUF",         # ruff-specific
+    "C90",         # mccabe complexity
+    "D",           # pydocstyle (docstrings on public APIs)
+    "T20",         # flake8-print (ban stray print)
+    "ASYNC",       # flake8-async (blocking calls in async contexts)
+    "PLR0913",     # too-many-arguments
+]
+ignore = [
+    "D100", "D104",  # don't require module/package docstrings everywhere
+]
+
+[tool.ruff.lint.mccabe]
+# Cyclomatic complexity hard cap (ENGINEERING.md §9).
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+# Max function arguments hard cap (ENGINEERING.md §9).
+max-args = 5
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Tests: asserts are the point; docstrings and magic values are noise.
+"tests/**/*.py" = ["S101", "D", "PLR2004"]
+"**/evals/**/*.py" = ["S101", "D"]
+# Migrations are generated and append-only.
+"**/migrations/**/*.py" = ["D", "E501"]
+"**/alembic/**/*.py" = ["D", "E501"]
+# Package inits re-export and don't need docstrings.
+"__init__.py" = ["F401", "D104"]
+
+# NOTE on file length: ruff does not hard-fail on file length by design here.
+# A separate CI step reports files over 400 lines as a warning that flags them
+# for the reviewer's "one deep module or two tangled ones?" question.
+
+# ---------------------------------------------------------------------------
+# mypy: strict everywhere, maximal on core modules.
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+no_implicit_optional = true
+show_error_codes = true
+plugins = ["pydantic.mypy"]
+
+# Core modules get the strictest possible settings.
+[[tool.mypy.overrides]]
+module = [
+    "app.agent.*",
+    "app.*.schemas",
+    "app.*.repository",
+    "app.models",
+]
+disallow_any_generics = true
+disallow_any_explicit = true
+warn_unreachable = true
+
+# ---------------------------------------------------------------------------
+# pytest + coverage. The fast loop mocks the model; evals are opt-in.
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+# Collect from tests/ (fast loop) and app/agent/evals (eval suite). Evals are
+# gated behind the `eval` marker so the default run excludes them: `pytest -m
+# "not eval"` is the fast loop, `pytest -m eval` runs only the model-backed
+# evals. Both invocation styles (marker and explicit path) now resolve.
+testpaths = ["tests", "app/agent/evals"]
+addopts = "--strict-markers"
+markers = [
+    "eval: agent behavior tests that call a real model (slow, costs tokens)",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["app"]
+omit = ["**/migrations/*", "**/alembic/*"]
+
+[tool.coverage.report]
+# Whole-repo number is informational. The hard floor on core modules is
+# enforced by a dedicated CI step (see ci.yml), not this global setting.
+show_missing = true
+
+# ---------------------------------------------------------------------------
+# Bandit: full security pass, supplementing ruff's S subset.
+# ---------------------------------------------------------------------------
+[tool.bandit]
+exclude_dirs = ["tests", "migrations", "alembic"]

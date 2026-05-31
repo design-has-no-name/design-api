@@ -1,0 +1,67 @@
+# .pre-commit-config.yaml
+# The fast local mirror of CI. A contributor cannot commit code that fails
+# these. Tool versions are pinned and must match the versions CI uses
+# (ENGINEERING.md §10): pre-commit and CI must not drift.
+
+repos:
+  # Ruff: lint + format. Lint first (with --fix), then format.
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: 0671d8ab202c4ac093b78433ae5baf74f3fc7246  # frozen: v0.15.15
+    hooks:
+      - id: ruff
+        name: "ruff lint"
+        args: [--fix]
+      - id: ruff-format
+        name: "ruff format"
+
+  # mypy strict on staged files. Mirrors pyproject.toml config.
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: d2823d321df3af8f878f7ee3414dc94d037145b9  # frozen: v2.1.0
+    hooks:
+      - id: mypy
+        name: "mypy strict"
+        args: [--strict, --show-error-codes]
+        additional_dependencies:
+          - pydantic>=2
+        # Exclude tests/migrations from the staged-file type gate; CI runs the
+        # full typed pass.
+        exclude: ^(tests/|.*/migrations/|.*/alembic/)
+
+  # import-linter: architectural boundaries (ADK, db, layers, domains).
+  - repo: local
+    hooks:
+      - id: import-linter
+        name: "import-linter (architecture boundaries)"
+        entry: lint-imports --config importlinter.ini
+        language: system
+        pass_filenames: false
+        types: [python]
+
+  # gitleaks: block committed secrets on staged changes.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 2ca41cc1372d1e939a6a879f18cdc19fc1cac1ce  # frozen: v8.30.0
+    hooks:
+      - id: gitleaks
+        name: "gitleaks (secret detection)"
+
+  # Conventional Commits: enforce commit message format.
+  - repo: https://github.com/compilerla/conventional-pre-commit
+    rev: 3db014c16a9d31997ab8c07a4d61fcce936c8f0d  # frozen: v4.4.0
+    hooks:
+      - id: conventional-pre-commit
+        name: "conventional commit message"
+        stages: [commit-msg]
+
+  # Standard hygiene.
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: end-of-file-fixer
+        exclude: \.(svg|png|jpg|jpeg|gif)$
+      - id: trailing-whitespace
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+      - id: check-added-large-files
+        args: [--maxkb=1024]

@@ -1,0 +1,110 @@
+# .github/workflows/ci.yml
+# The full CI gate. CI is the source of truth; pre-commit is its fast local
+# mirror (ENGINEERING.md §10). Every PR must pass every job here. Agent-touching
+# PRs additionally run evals (separate workflow, not gated on every PR).
+
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # full history so gitleaks can scan it
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --group dev
+
+      - name: Ruff lint (hard gate)
+        run: uv run ruff check .
+
+      - name: Ruff format check
+        run: uv run ruff format --check .
+
+      - name: mypy strict (hard gate)
+        run: uv run mypy app
+
+      - name: import-linter (architecture boundaries)
+        run: uv run lint-imports --config importlinter.ini
+
+      - name: File-length warning (non-failing depth signal)
+        # ENGINEERING.md §9: file length is a review trigger, not a hard fail.
+        # This surfaces files over 400 lines in the logs without failing the build.
+        run: |
+          echo "Files over 400 lines (review for module depth, not auto-rejected):"
+          find app -name '*.py' \
+            -not -path '*/migrations/*' \
+            -not -path '*/alembic/*' \
+            -exec awk 'END { if (NR > 400) print FILENAME " (" NR " lines)" }' {} \; \
+            || true
+
+      - name: Bandit (security)
+        run: uv run bandit -r app -c pyproject.toml
+
+      - name: pip-audit (dependency CVEs, hard gate on high severity)
+        run: uv run pip-audit
+
+      - name: gitleaks (secret history scan)
+        uses: gitleaks/gitleaks-action@v2
+
+  tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.4-trixie
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: design_api_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 10s
+          --health-timeout 5s --health-retries 5
+      redis:
+        image: valkey/valkey:9.1.0-trixie
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --group dev
+
+      - name: Unit + integration tests (model is mocked; excludes evals)
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/design_api_test
+          REDIS_URL: redis://localhost:6379/0
+        run: uv run pytest -m "not eval" --cov=app --cov-report=term-missing
+
+      - name: Coverage floor on core modules (hard gate)
+        # ENGINEERING.md §10/§11: core modules have an enforced floor; the rest
+        # of the repo is informational. Tighten the threshold as coverage grows.
+        run: |
+          uv run pytest -m "not eval" \
+            --cov=app/agent \
+            --cov=app/canvas/service.py --cov=app/canvas/repository.py \
+            --cov=app/designs/service.py --cov=app/designs/repository.py \
+            --cov=app/patterns/service.py --cov=app/patterns/repository.py \
+            --cov-fail-under=80 \
+            --cov-report=term-missing
