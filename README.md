@@ -38,12 +38,13 @@ cd design-api
 # Copy the example env. Model keys are only needed once agent calls exist.
 cp .env.example .env
 
-# Start API, disposable frontend prototype, Postgres, and Valkey
+# Start API, product canvas, Postgres, and Valkey.
+# This also applies Alembic migrations for the local database.
 make up
 ```
 
 The API is on `http://localhost:8000`, API docs are on
-`http://localhost:8000/docs`, and the disposable frontend prototype is on
+`http://localhost:8000/docs`, and the product canvas is on
 `http://localhost:5173`.
 
 Common commands:
@@ -51,7 +52,7 @@ Common commands:
 ```bash
 make logs            # follow all service logs
 make down            # stop containers
-make migrate         # run Alembic migrations inside the API container
+make migrate         # rerun Alembic migrations inside the API container
 make verify          # backend lint/tests plus frontend build
 ```
 
@@ -62,7 +63,7 @@ app/
   main.py            FastAPI app + lifespan. Wires routers, no logic.
   config.py          Settings, loaded from env (Pydantic BaseSettings).
   database.py        Async engine + session factory.
-  models.py          Shared SQLAlchemy / Pydantic bases only.
+  models.py          Shared SQLAlchemy declarative base.
   exceptions.py      Global exception types + handlers.
   interfaces.py      Formal contracts (Protocol/ABC) for substitution points only.
   agent/             The agent domain. ADK lives here and nowhere else.
@@ -77,18 +78,18 @@ app/
   designs/           Persistence: save, load, fork, export
   patterns/          Pattern library loading and lookup
 tests/               Unit + integration, mirrors app/ (model mocked)
-frontend/            Disposable React Flow visual prototype
+  frontend/            Product canvas built with React Flow
 ```
 
 Each domain is three layers — `router.py` → `service.py` → `repository.py` — plus `schemas.py`, `models.py`, `dependencies.py`, and `exceptions.py`. The full structure and its rationale live in [`ENGINEERING.md`](ENGINEERING.md) §2.
 
 The one rule that matters: **routers stay thin and `agent/` is the only place that imports ADK.** If you find yourself importing ADK outside `agent/`, stop and route it through the agent service interface instead.
 
-## Visual prototype
+## Product Canvas
 
-There is a disposable React Flow prototype in [`frontend/`](frontend/). It is a
-small visual sandbox for the structured canvas idea while the durable
-`design-web` repo and frontend contract are still forming.
+The product canvas lives in [`frontend/`](frontend/). It is a React Flow app for
+editing live, forkable system designs with modules, interface tabs, contracts,
+notes, and review affordances.
 
 ```bash
 cd frontend

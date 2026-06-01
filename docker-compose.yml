@@ -1,6 +1,6 @@
 # docker-compose.yml
 # Local development stack. Keep this boring and explicit: one API container,
-# one disposable frontend prototype, Postgres, and Valkey.
+# one product canvas, Postgres, and Valkey.
 
 services:
   api:

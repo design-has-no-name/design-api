@@ -7,7 +7,7 @@ SHELL := /bin/bash
 help:
 	@printf "design-api local commands\n\n"
 	@printf "  make setup           Install local Python deps and hooks\n"
-	@printf "  make up              Start API, frontend prototype, Postgres, and Redis\n"
+	@printf "  make up              Start stack and apply migrations\n"
 	@printf "  make down            Stop the local Docker stack\n"
 	@printf "  make restart         Rebuild and restart the local Docker stack\n"
 	@printf "  make logs            Follow Docker Compose logs\n"
@@ -15,20 +15,22 @@ help:
 	@printf "  make migrate         Run Alembic migrations in the API container\n"
 	@printf "  make test            Run non-eval backend tests locally\n"
 	@printf "  make lint            Run backend lint/type/import checks locally\n"
-	@printf "  make frontend-build  Build the disposable frontend prototype\n"
+	@printf "  make frontend-build  Build the product canvas\n"
 	@printf "  make verify          Run backend and frontend verification\n"
 
 setup:
 	./setup.sh
 
 up:
-	docker compose up --build
+	docker compose up --build -d --wait
+	docker compose exec api uv run --no-sync alembic upgrade head
 
 down:
 	docker compose down
 
 restart:
-	docker compose up --build --force-recreate
+	docker compose up --build --force-recreate -d --wait
+	docker compose exec api uv run --no-sync alembic upgrade head
 
 logs:
 	docker compose logs -f

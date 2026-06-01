@@ -16,10 +16,8 @@ You need Python 3.12+, Docker, and a model API key (Anthropic by default, or any
 git clone https://github.com/your-org/design-api.git
 cd design-api
 cp .env.example .env          # add your model key
-docker compose up -d db redis
 uv sync --group dev
-uv run alembic upgrade head
-uv run uvicorn app.main:app --reload
+make up                       # API, product canvas, Postgres, Valkey, migrations
 ```
 
 If `time to first successful local run` is more than a few minutes for you, that is a bug in our setup, not in you. Open an issue and tell us where you got stuck. We care about this number.
@@ -28,7 +26,7 @@ If `time to first successful local run` is more than a few minutes for you, that
 
 Modules are deep, interfaces are narrow. Concretely:
 
-- `api/` handlers are thin. They validate input, call into a service module, and shape the response. No business logic.
+- Router files are thin. They validate input, call into a service module, and shape the response. No business logic.
 - `agent/` is the only place that imports Google ADK. Everything else talks to the agent through `agent/runner.py`'s narrow interface: canvas state goes in, proposed edits and a chat message come out. If you are reaching for ADK outside `agent/`, route it through that interface instead.
 - Anything that crosses the HTTP boundary or the agent boundary is a Pydantic model. No loose dicts across boundaries.
 
@@ -68,7 +66,7 @@ Every PR should keep `tests/` green. PRs touching the agent should also show the
 - Write commit messages that say what changed and why. The why matters more than the what.
 - Keep PRs focused. One concern per PR. A PR that fixes a bug and refactors three other things is hard to review and slow to merge.
 - Fill in the PR template. Link the issue it addresses. Note whether it touches the agent (and if so, paste the eval results).
-- CI must pass: ruff, mypy, and `tests/`. Agent PRs additionally need the eval suite green.
+- CI must pass: ruff, format, mypy, import-linter, security scans, and non-eval tests. Agent PRs additionally need the eval suite green.
 
 ## What gets merged quickly
 
@@ -80,7 +78,7 @@ Every PR should keep `tests/` green. PRs touching the agent should also show the
 ## What slows a PR down
 
 - No prior issue or discussion for a non-trivial change
-- Business logic leaking into `api/` handlers
+- Business logic leaking into router files
 - ADK imported outside `agent/`
 - Loose dicts across boundaries instead of Pydantic models
 - Agent behavior changes with no eval

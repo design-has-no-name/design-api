@@ -47,7 +47,7 @@ thin slice behind `app/agent/runner.py`.
 
 ## 3. The canvas and multiplayer (wedge 1, plus a named risk)
 
-The structure is prototyped; "fast as Excalidraw" and multiplayer are not.
+The initial structured canvas exists; "fast as Excalidraw" and multiplayer are not.
 
 - ★ **React Flow (xyflow) — https://reactflow.dev** ; custom nodes
   https://reactflow.dev/learn/customization/custom-nodes ; examples

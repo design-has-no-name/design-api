@@ -1,14 +1,10 @@
-# Disposable Design Canvas Prototype
+# Design Web
 
-Minimal React Flow prototype for visualizing the product shape before the full
-frontend exists.
+Product canvas for creating, reviewing, and forking structured system designs.
 
 This intentionally uses `@xyflow/react`, the current package name for React
-Flow. It seeds a small system-design graph with modules, responsibilities,
-interface status, and labeled contracts between modules.
-
-This is not the production frontend. It exists to help the backend/product shape
-become visible before the durable `design-web` repo lands.
+Flow. It seeds live saved designs with modules, responsibilities, interface
+tabs, contract fields, notes, and review affordances.
 
 ## Run it
 
@@ -34,5 +30,6 @@ Then open the URL printed by Vite, usually `http://localhost:5173`.
 npm run build
 ```
 
-This is a prototype inside the backend repo for speed. The durable frontend can
-move to `design-web` once the canvas contract settles.
+The frontend currently lives in this repository so the API contract and canvas
+surface can evolve together. If it later moves to its own repo, this directory
+remains the source of the product behavior to preserve.

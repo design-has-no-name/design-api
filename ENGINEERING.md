@@ -73,7 +73,7 @@ Rules, enforced in review (and by import-linter where noted):
 - **Cross-domain imports use the explicit module path** (`from app.canvas import service as canvas_service`), never reaching into another domain's internals. Domains talk through their service interface. Enforced by import-linter.
 - **The database is touched only in `repository.py`.** Services call repositories; routers never see the database. A query outside a repository is a review rejection. This keeps the data layer a deep module and the swap point clean.
 - **`api`/router files are thin.** Validate input, call the domain service, shape the response. No business logic in routers.
-- **ADK is imported only inside `app/agent/`.** This is the hardest line in the codebase. If you're importing ADK elsewhere, route through `agent/runner.py` instead. Enforced by import-linter (a forbidden-import contract on `google.adk` outside `app/agent/`).
+- **ADK is imported only inside `app/agent/`.** This is the hardest line in the codebase. If you're importing ADK elsewhere, route through `agent/runner.py` instead. Enforced by import-linter as a forbidden-import contract on the external `google` package outside `app/agent/`, because import-linter checks external packages at top-level granularity.
 
 ### Formal interfaces: only at substitution points
 
@@ -176,7 +176,7 @@ The toolchain is the enforcement mechanism. If it isn't checked by a tool, it is
 - **uv** for dependency and environment management. One tool, fast, reproducible. Lockfile committed and required to be in sync.
 - **ruff** for linting and formatting. Rule set at minimum: `E, W, F, I, B, UP, S, SIM, RUF, C90, D, T20, ASYNC`. What these buy us: `S` is the Bandit security subset, `C90` is complexity, `D` is docstring presence on public APIs, `T20` bans stray `print`, `ASYNC` catches blocking calls in async contexts (directly enforcing section 4). Tests get per-file ignores for assert and docstring rules. The function-length and complexity limits (section 9) are hard failures here; the file-length limit is reported as a non-failing warning that surfaces the file for the reviewer's depth question.
 - **mypy** strict mode in CI. Core modules (`app/agent/*`, every `schemas.py`, `app/models.py`) get the maximal settings including `disallow_any_generics`. Untyped code fails the build.
-- **import-linter** enforces the architectural boundaries that ruff can't see: no `google.adk` import outside `app/agent/`, no cross-domain imports that bypass a domain's service interface, and no database access outside a `repository.py`. This is the machine version of section 2's hardest rules.
+- **import-linter** enforces the architectural boundaries that ruff can't see: no ADK/`google` imports outside `app/agent/`, no cross-domain imports that bypass a domain's service interface, and no direct database imports outside a `repository.py`. Services are still allowed to call repositories; the forbidden edge is importing `app.database` anywhere else. This is the machine version of section 2's hardest rules.
 - **bandit** as a full security pass in CI, supplementing ruff's `S` subset.
 - **pip-audit** (or `uv`'s audit) scans dependencies for known CVEs on every CI run and fails on a high-severity finding. Supply chain is OWASP risk #3 for LLM apps; we check it automatically.
 - **gitleaks** scans both staged changes (pre-commit) and full history (CI) to block committed secrets. A leaked key is a security incident; we stop it at the door.

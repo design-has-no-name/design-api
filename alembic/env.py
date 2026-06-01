@@ -1,14 +1,4 @@
-"""Alembic migration environment (async).
-
-Reads ``DATABASE_URL`` from the environment so no connection string or secret
-lives in a committed file (ENGINEERING.md §13.4). The driver is asyncpg, so
-migrations run through an async engine.
-
-TODO(skeleton): wire ``target_metadata`` to the shared declarative ``Base`` once
-``app/models.py`` defines it (e.g. ``from app.models import Base`` then
-``target_metadata = Base.metadata``). Until then autogenerate has no models to
-diff and ``target_metadata`` stays ``None``.
-"""
+"""Alembic migration environment (async)."""
 
 from __future__ import annotations
 
@@ -21,6 +11,8 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
+from app.designs import models as design_models  # noqa: F401
+from app.models import Base
 
 config = context.config
 
@@ -30,8 +22,7 @@ if config.config_file_name is not None:
 # Inject the URL from the environment rather than alembic.ini.
 config.set_main_option("sqlalchemy.url", os.environ.get("DATABASE_URL", ""))
 
-# Placeholder until app.models defines a declarative Base (see module docstring).
-target_metadata = None
+target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:
