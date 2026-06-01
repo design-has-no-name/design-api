@@ -2,9 +2,9 @@
 
 **An opinionated, agentic system design tool built to win.**
 
-Status: Draft v0.2
+Status: Draft v0.3
 Author: Claret Ibeawuchi
-Last updated: 25 May 2026
+Last updated: 1 June 2026
 Phased rollout from v1 (MVP) through v6 (category-defining).
 
 ---
@@ -41,7 +41,7 @@ The category is crowded. Winning requires understanding exactly where each exist
 
 ## 3. The wedge: what we win on
 
-Four pillars, all v1:
+Five pillars, all v1:
 
 1. **A canvas as fast as Excalidraw, with structure that actually helps.** Boxes and arrows the user can sketch in seconds, but each one is also a *thing* — a module with an interface contract, a connection with a data shape — without forcing the user to fill anything in upfront. Structure is opt-in but rewarded.
 
@@ -51,21 +51,25 @@ Four pillars, all v1:
 
 4. **A library of designs you can fork, not just view.** Every system in the library — URL shortener, real-time chat, payment ledger, social feed, vessel tracking, AI agent platform — is a live design you fork into your workspace, modify, and ship. Not a screenshot. Not a blog post. A working artifact.
 
+5. **Interfaces that become testable contracts.** The canvas is not only explanatory. A module interface can export a contract kit: OpenAPI where the interface is HTTP, Postman collections for manual testing, examples for RPC/events, and lightweight mock servers engineers can run locally. This turns design review into something closer to contract review.
+
 What we deliberately do not try to win on, in v1:
 
 - Runtime-truth diagrams from OTel. That's Multiplayer's wedge, and they'll be better at it for years.
 - C4 methodology purity. C4 export is supported; C4 evangelism is not the product.
 - General-purpose diagramming. Excalidraw is excellent at this. We are not trying to be it.
-- Sketch-to-code UI generation. Tldraw and v0 own that space.
+- Sketch-to-code UI generation. Tldraw and v0 own that space. We may attach Figma/screenshots as artifacts, but we do not generate UI code from them.
 - Auto-generating finished designs from one prompt. The Ilograph analysis proves this is a dead end. We do the opposite.
 
 ## 4. Target user
 
 **Primary:** Senior engineers (5+ years), engineering leads, and staff engineers who design systems regularly — for RFCs, architecture reviews, interview prep, or genuine greenfield work. They are fluent in code, have tried Lucid and given up, use Excalidraw under protest, and are skeptical of AI tools that produce slop. They have given up on the category, not the problem.
 
-**Secondary (later phases):** Mid-level engineers being trained into design responsibility. The tool's agent and library serve as scaffolding. Designed for in v5, not v1 — building for both groups simultaneously produces a tool that serves neither.
+**Secondary:** Product-minded engineers, design engineers, and technical product partners who need to line up user flows with the systems that support them. They are not here to make generic flowcharts; they are here to make process flows, artifacts, and interface contracts visible to engineering.
 
-**Not the user:** PMs making flowcharts. Execs who want pretty pictures. Enterprise architects producing C4 deliverables.
+**Later phases:** Mid-level engineers being trained into design responsibility. The tool's agent and library serve as scaffolding. Designed for in v5 — building for newcomers first produces a tool that serves neither group well.
+
+**Not the user:** PMs making generic flowcharts. Execs who want pretty pictures. Enterprise architects producing C4 deliverables.
 
 ## 5. Design principles
 
@@ -75,6 +79,7 @@ What we deliberately do not try to win on, in v1:
 - **Real-system grounding.** Every tradeoff suggestion is named, with at least one real-world example. No generic "consider scalability" advice.
 - **Open by default.** Apache 2.0, self-hostable, model-agnostic, BYOK for everything.
 - **Forkable.** Every design in the library is a starting point, not a static reference.
+- **Executable where useful.** Interfaces, examples, mocks, and artifact links should make a design easier to test and discuss. The product is still a thinking tool, not a code generator.
 
 ## 6. Core features — v1 (MVP)
 
@@ -82,18 +87,19 @@ What we deliberately do not try to win on, in v1:
 
 Clean and professional, not sketchy. The Excalidraw hand-drawn aesthetic signals "throwaway," which conflicts with the artifact use case (designs that ship in RFCs and PRs). Influences: Linear's clarity, Tldraw's clean mode, Figma's keyboard responsiveness.
 
-- Boxes, arrows, groups, text labels, swimlanes for sequence flows. Snap-to-grid optional.
+- Boxes, arrows, bounded contexts, text labels, artifacts, and swimlanes for sequence flows. Snap-to-grid optional.
 - Monospace labels by default (engineering, not posters).
 - Keyboard-first with full Excalidraw-grade shortcuts. Cmd-K command palette.
 - Real-time multiplayer via CRDT (Yjs). Cursors, presence, concurrent edits, comments anchored to boxes and arrows.
-- Pan/zoom with progressive disclosure: zoom out for HLD, zoom in to enter a module and see its internals on the same canvas. Same artifact, multiple resolutions.
-- Export: PNG, SVG, Mermaid, PlantUML, C4 (Structurizr DSL), and JSON for AI-tool ingestion.
+- Pan/zoom with progressive disclosure: zoom out for HLD, zoom in to enter a module or bounded context and see its internals on the same canvas. Same artifact, multiple resolutions.
+- Drag-only alignment and spacing guides: when moving boxes, show per-gap spacing so users can quickly clean up layouts without turning measurement into visual clutter.
+- Export: PNG, SVG, Mermaid, PlantUML, C4 (Structurizr DSL), JSON for AI-tool ingestion, and contract kits for mockable interfaces.
 
 Explicitly not in v1: version history, branching designs, sketchy aesthetic mode, mobile editing (viewing only on tablets).
 
 ### 6.2 Modules and interfaces (the APOSD core)
 
-A box on the canvas is not just a shape. It is a *module*, with optional structured metadata:
+A box on the canvas is not just a shape. In architecture mode, it is usually a *module*. In flow mode, it may be a user/process step. Both have optional structured metadata:
 
 - A one-line responsibility statement.
 - An interface specification: inputs, outputs, errors, invariants. Free-form or structured (JSON Schema, TypeScript types, Pydantic, Go structs).
@@ -102,9 +108,32 @@ A box on the canvas is not just a shape. It is a *module*, with optional structu
 
 Arrows carry interface contracts. Hovering shows the example payload. Inline edit.
 
-Structure is opt-in. Users can sketch boxes-and-arrows without filling in any of this — the tool stays out of the way. But the moment they ask the agent for tradeoff advice or want to export to code, undefined interfaces become friction the agent helps resolve.
+Interfaces are mockable. A well-defined HTTP interface can export OpenAPI and a Postman collection. Any provided interface can export examples and a lightweight mock server script. Manual examples work first; the agent can later propose examples and edge cases for user approval.
 
-### 6.3 The agent and HITL conversation
+Structure is opt-in. Users can sketch boxes-and-arrows without filling in any of this — the tool stays out of the way. But the moment they ask the agent for tradeoff advice, attach engineering artifacts, or export a contract kit, undefined interfaces become friction the agent helps resolve.
+
+### 6.3 Bounded contexts and levels
+
+Users need to represent systems at multiple levels without creating divergent diagrams. Bounded contexts are the mechanism.
+
+- Users can draw a bounded context region around related boxes.
+- Users can select nearby boxes and convert them into a bounded context.
+- A bounded context is visible on the parent board as an opaque or translucent region/card.
+- Zooming into a bounded context opens an internal board containing its modules, interfaces, artifacts, and decisions.
+- The product warns when selected boxes are too far apart to form a coherent bounded context.
+
+This supports both architecture decomposition and flow decomposition. A checkout flow can be one high-level context with internal steps, artifacts, API boundaries, and backend modules.
+
+### 6.4 Flow artifacts
+
+Architecture does not live alone. Product flows, Figma frames, screenshots, specs, tickets, and API examples are part of the design conversation.
+
+- Users can attach image and link artifacts to anything: a board, module, interface, connection, bounded context, or flow step.
+- Artifacts show at a glance what external material supports a design decision.
+- Initial artifact support is metadata plus URL/data URL. Durable uploads and object storage come later with user accounts and storage policy.
+- Flow canvases let designers and engineers line up a process end to end: user-facing steps, Figma/screenshots, system boundaries, and the interfaces each step depends on.
+
+### 6.5 The agent and HITL conversation
 
 A persistent panel alongside the canvas. The agent has read access to the design and edit access to the canvas (proposed changes appear as ghost shapes the user accepts, rejects, or modifies).
 
@@ -118,7 +147,7 @@ The conversation history is preserved as part of the design artifact. Decisions 
 
 Model-agnostic via a thin adapter. Hosted version defaults to Claude with bundled credits at cost-plus. Self-hosted users configure their own provider — Ollama, vLLM, OpenAI, Gemini, anything. BYOK on both tiers.
 
-### 6.4 Tradeoffs and the pattern library
+### 6.6 Tradeoffs and the pattern library
 
 Every common component on the canvas — object storage, queue, cache, database, load balancer, API gateway, embedding index — has a tradeoff badge. Click the badge to see 2–4 named alternatives with real-world examples:
 
@@ -134,7 +163,7 @@ The pattern library is the content moat. v1 ships with ~50 patterns covering the
 
 Suggestions are reactive but not aggressive: small badge on the box, dismissible, surfaces once per pattern per design.
 
-### 6.5 The design library (forkable, not just viewable)
+### 6.7 The design library (forkable, not just viewable)
 
 A gallery of real system designs. Not screenshots. Not blog posts. Live designs in our format that users fork into their workspace and modify.
 
@@ -158,6 +187,8 @@ Launch set (v1, ~15 designs):
 
 Each design ships with:
 - The diagram, with all modules and interfaces specified.
+- Any relevant flow artifacts, screenshots, specs, or links.
+- Contract exports or examples for key interfaces.
 - The agent's conversation history showing how the design was derived.
 - A markdown "why" doc.
 - Tradeoffs called out at each major decision.
@@ -165,13 +196,15 @@ Each design ships with:
 
 Library is open-source on GitHub. Community contributes new designs via PR. Curation by us until community is large enough to self-curate.
 
-### 6.6 Real-time hints
+### 6.8 Real-time hints
 
 Hints appear as small dismissible badges. Once per pattern per design. Never blocking.
 
 Examples:
 - Deep module with no interface for >60s of active editing: "Define what comes in and out."
 - Arrow with no contract: "What passes through here?"
+- Flow step with no artifact or owning module: "What proves this step exists, and what system owns it?"
+- Bounded context with scattered children: "These boxes may be too far apart to be one context."
 - No failure modes considered in the design: "What happens when [X] fails?"
 - Common pattern detected (object storage, queue, etc.): tradeoff badge appears.
 - Design has no scale/latency assumptions: "What's the target latency? Reads per second?"
@@ -182,7 +215,7 @@ This is the feature that answers the original event problem: people get stuck be
 
 Aggressive phasing on purpose. v1 must be a coherent product on its own. If the project stalls after v1, what ships is still useful and defensible.
 
-**v1 — MVP (4–6 months).** Sections 6.1–6.6. Self-hostable, multiplayer, voice in and out, model-agnostic, 15+ designs in the library, ~50 patterns in the tradeoff catalog. Apache 2.0. Launch on Show HN, ProductHunt, Hacker News, r/ExperiencedDevs.
+**v1 — MVP (4–6 months).** Sections 6.1–6.8. Self-hostable, multiplayer, voice in and out, model-agnostic, 15+ designs in the library, ~50 patterns in the tradeoff catalog. Apache 2.0. Launch on Show HN, ProductHunt, Hacker News, r/ExperiencedDevs.
 
 **v1.5 — Polish and pattern depth (2 months).** Library grows to 30+ designs, 100+ patterns. Sequence diagram auto-generation as a view. Export to ADR/RFC markdown templates. Onboarding flow refinement based on launch feedback.
 
@@ -196,7 +229,7 @@ Aggressive phasing on purpose. v1 must be a coherent product on its own. If the 
 
 **v6 — Living designs (6 months).** Bidirectional codebase sync. Design changes propose PRs. New PRs that violate stated module boundaries are flagged in CI. Architecture decisions enforced, not just documented. This is the long-term moat — by v6, the tool is the source of truth for a system's architecture, not a diagram of it.
 
-Beyond v6: branching designs, version history, advanced sequence diagram authoring, deeper code generation, multi-language stub export. All explicitly later.
+Beyond v6: branching designs, version history, advanced sequence diagram authoring, durable artifact upload/storage, deeper code generation, multi-language stub export. All explicitly later.
 
 ## 8. Open source, licensing, and business model
 
@@ -222,11 +255,13 @@ This pricing is conservative for the category — Lucid charges $9/user/mo for a
 
 1. **Designs reaching "complete" state per active user per month.** Complete = all deep modules have interfaces defined. This is the metric that proves the opinionated workflow works. Target: 2+/month for active users.
 2. **Library forks.** Designs forked from the library and modified. Validates the library as a real product, not a gallery. Target: 30% of active users fork at least one design per month.
-3. **Patterns viewed and clicked-through.** Tradeoff badges clicked, full pattern pages read. Validates the content moat. Target: 5+ pattern interactions per active user per month.
-4. **Designs created per active user per month.** Engagement floor. Target: 4+.
-5. **GitHub stars on the core repo.** Distribution signal for OSS. Target: 8k in 12 months — aggressive, but Excalidraw hit 80k+ and we're going after a more specific audience.
-6. **Self-hosted deployments.** Counted via opt-in telemetry. Target: 1,000+.
-7. **Named adopters publicly testifying.** Bootcamps teaching with the tool, companies running architecture reviews on it, conference talks mentioning it. Target: 5.
+3. **Contract kits exported.** OpenAPI, Postman, or mock-kit exports generated from real designs. Validates that interfaces are useful beyond the canvas. Target: 25% of completed designs export at least one kit.
+4. **Artifacts attached to flows/designs.** Validates that the product captures real context, not just boxes. Target: 40% of completed designs include at least one artifact.
+5. **Patterns viewed and clicked-through.** Tradeoff badges clicked, full pattern pages read. Validates the content moat. Target: 5+ pattern interactions per active user per month.
+6. **Designs created per active user per month.** Engagement floor. Target: 4+.
+7. **GitHub stars on the core repo.** Distribution signal for OSS. Target: 8k in 12 months — aggressive, but Excalidraw hit 80k+ and we're going after a more specific audience.
+8. **Self-hosted deployments.** Counted via opt-in telemetry. Target: 1,000+.
+9. **Named adopters publicly testifying.** Bootcamps teaching with the tool, companies running architecture reviews on it, conference talks mentioning it. Target: 5.
 
 Not a metric: time spent in the tool, number of boxes drawn. Both are anti-signals for a thinking tool.
 
@@ -234,7 +269,7 @@ Not a metric: time spent in the tool, number of boxes drawn. Both are anti-signa
 
 - Runtime-truth diagrams from OTel. That's Multiplayer's wedge; we don't compete there.
 - Replacing UML. We generate some diagram types as views, not as primary artifacts.
-- Serving non-engineers. PMs and execs are not the target.
+- Serving non-engineers with generic flowcharts. Product flows are supported when they are tied to engineering artifacts, interfaces, and ownership.
 - Auto-generating finished designs from one prompt. Documented to produce slop. The agent works the other direction.
 - Code generation as a primary feature. Stubs support the workflow; this is not Copilot.
 - General-purpose whiteboarding. Excalidraw exists.
@@ -244,6 +279,8 @@ Not a metric: time spent in the tool, number of boxes drawn. Both are anti-signa
 
 - **Naming.** Deferred. The product name has to do real work: signal "thinking tool" not "diagram tool," avoid AI-tool clichés, evoke engineering. Candidate naming sprint at v1 - 4 weeks.
 - **Single-language stub export priority for v1.** Python (your strength) or TypeScript (largest senior engineer audience)? Lean Python for v1, TS for v1.5.
+- **Artifact storage.** v1 supports URL/data URL metadata. Durable upload storage needs an explicit object-storage decision before production.
+- **Contract export depth.** OpenAPI/Postman/mock-kit are first. Multi-language generated stubs remain later unless user demand is overwhelming.
 - **How aggressive should the agent be?** Needs user testing. Start conservative, loosen if users say it's too passive.
 - **Pattern library curation policy.** When does community PR get accepted? Need contributor guidelines before v1 ship.
 - **Voice quality.** Voice in v1 is a differentiator from every competitor. But voice UI is hard. Budget needs to be set early or it slips.

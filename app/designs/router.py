@@ -10,6 +10,9 @@ from app.designs.schemas import (
     DesignCreateRequest,
     DesignListResponse,
     DesignResponse,
+    MockKitExportResponse,
+    OpenApiExportResponse,
+    PostmanExportResponse,
 )
 
 router = APIRouter(prefix="/api/v1/designs", tags=["designs"])
@@ -37,3 +40,21 @@ async def get_design(design_id: UUID) -> DesignResponse:
 async def update_canvas(design_id: UUID, request: CanvasUpdateRequest) -> DesignResponse:
     """Replace a design's canvas graph."""
     return await service.update_canvas(design_id, request)
+
+
+@router.get("/{design_id}/exports/openapi", response_model=OpenApiExportResponse)
+async def export_openapi(design_id: UUID) -> OpenApiExportResponse:
+    """Export HTTP interfaces as an OpenAPI document."""
+    return await service.export_openapi(design_id)
+
+
+@router.get("/{design_id}/exports/postman", response_model=PostmanExportResponse)
+async def export_postman(design_id: UUID) -> PostmanExportResponse:
+    """Export HTTP interfaces as a Postman collection."""
+    return await service.export_postman(design_id)
+
+
+@router.get("/{design_id}/exports/mock-kit", response_model=MockKitExportResponse)
+async def export_mock_kit(design_id: UUID) -> MockKitExportResponse:
+    """Export provided interfaces as a lightweight mock kit."""
+    return await service.export_mock_kit(design_id)

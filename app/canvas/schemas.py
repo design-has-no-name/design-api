@@ -5,11 +5,31 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 BoundaryKind = Literal["entry", "exit"]
-ModuleKind = Literal["module", "gateway", "service", "store", "external", "client", "note"]
+ModuleKind = Literal[
+    "module",
+    "gateway",
+    "service",
+    "store",
+    "external",
+    "client",
+    "note",
+    "flow-step",
+]
+BoardMode = Literal["architecture", "flow"]
 PlugSide = Literal["left", "right", "top", "bottom"]
 PlugRole = Literal["provided", "required"]
 PlugStatus = Literal["defined", "draft", "missing"]
+InterfaceKind = Literal["http", "rpc", "event", "data"]
 ReviewStatus = Literal["draft", "questioned", "accepted"]
+ArtifactKind = Literal["image", "link"]
+ArtifactTargetType = Literal[
+    "board",
+    "module",
+    "interface",
+    "connection",
+    "bounded_context",
+    "artifact",
+]
 
 
 class BoundaryModel(BaseModel):
@@ -34,6 +54,13 @@ class CanvasPosition(BoundaryModel):
     y: float
 
 
+class CanvasSize(BoundaryModel):
+    """Canvas dimensions for a region."""
+
+    width: float = Field(gt=0)
+    height: float = Field(gt=0)
+
+
 class InterfacePlug(BoundaryModel):
     """A connectable interface on a module."""
 
@@ -42,6 +69,7 @@ class InterfacePlug(BoundaryModel):
     side: PlugSide
     role: PlugRole
     status: PlugStatus = "draft"
+    interface_kind: InterfaceKind = "data"
     offset: float = Field(default=0.5, ge=0, le=1)
     contract: InterfaceContract = Field(default_factory=InterfaceContract)
 
@@ -68,6 +96,33 @@ class BoundaryNode(BoundaryModel):
     position: CanvasPosition = Field(default_factory=lambda: CanvasPosition(x=0, y=0))
 
 
+class BoundedContext(BoundaryModel):
+    """A region that groups related nodes and can open into a nested board."""
+
+    id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=160)
+    summary: str = Field(default="", max_length=1_000)
+    position: CanvasPosition = Field(default_factory=lambda: CanvasPosition(x=0, y=0))
+    size: CanvasSize = Field(default_factory=lambda: CanvasSize(width=360, height=220))
+    opacity: float = Field(default=0.18, ge=0.05, le=1)
+    collapsed: bool = True
+    child_ids: list[str] = Field(default_factory=list)
+    nested_board_id: str | None = Field(default=None, min_length=1, max_length=80)
+
+
+class ArtifactNode(BoundaryModel):
+    """A design artifact attached to a board element."""
+
+    id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=160)
+    kind: ArtifactKind
+    target_type: ArtifactTargetType
+    target_id: str = Field(min_length=1, max_length=160)
+    url: str = Field(default="", max_length=4_000)
+    description: str = Field(default="", max_length=1_000)
+    position: CanvasPosition = Field(default_factory=lambda: CanvasPosition(x=0, y=0))
+
+
 class Connection(BoundaryModel):
     """A directed connection between two module plugs."""
 
@@ -84,8 +139,11 @@ class CanvasBoard(BoundaryModel):
 
     id: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=160)
+    mode: BoardMode = "architecture"
     modules: list[ModuleNode] = Field(default_factory=list)
     boundaries: list[BoundaryNode] = Field(default_factory=list)
+    bounded_contexts: list[BoundedContext] = Field(default_factory=list)
+    artifacts: list[ArtifactNode] = Field(default_factory=list)
     connections: list[Connection] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -93,8 +151,12 @@ class CanvasBoard(BoundaryModel):
         """Ensure board-local ids and connection endpoints are valid."""
         _ensure_unique([module.id for module in self.modules], "module id")
         _ensure_unique([boundary.id for boundary in self.boundaries], "boundary id")
+        _ensure_unique([context.id for context in self.bounded_contexts], "bounded context id")
+        _ensure_unique([artifact.id for artifact in self.artifacts], "artifact id")
         node_ids = [module.id for module in self.modules]
         node_ids.extend(boundary.id for boundary in self.boundaries)
+        node_ids.extend(context.id for context in self.bounded_contexts)
+        node_ids.extend(artifact.id for artifact in self.artifacts)
         _ensure_unique(node_ids, "canvas node id")
         _ensure_unique([connection.id for connection in self.connections], "connection id")
         plug_ids_by_module = _plug_ids_by_module(self.modules, self.boundaries)
@@ -111,6 +173,7 @@ class CanvasBoard(BoundaryModel):
                 connection.target_plug_id,
                 "target",
             )
+        _validate_contexts_and_artifacts(self)
         return self
 
 
@@ -181,3 +244,33 @@ def _validate_nested_boards(boards: list[CanvasBoard], board_ids: set[str]) -> N
             if module.nested_board_id is not None and module.nested_board_id not in board_ids:
                 msg = f"nested board {module.nested_board_id!r} does not exist"
                 raise ValueError(msg)
+        for context in board.bounded_contexts:
+            if context.nested_board_id is not None and context.nested_board_id not in board_ids:
+                msg = f"nested board {context.nested_board_id!r} does not exist"
+                raise ValueError(msg)
+
+
+def _validate_contexts_and_artifacts(board: CanvasBoard) -> None:
+    module_ids = {module.id for module in board.modules}
+    plug_ids = {plug.id for module in board.modules for plug in module.plugs}
+    connection_ids = {connection.id for connection in board.connections}
+    context_ids = {context.id for context in board.bounded_contexts}
+    artifact_ids = {artifact.id for artifact in board.artifacts}
+    board_targets = {
+        "board": {board.id},
+        "module": module_ids,
+        "interface": plug_ids,
+        "connection": connection_ids,
+        "bounded_context": context_ids,
+        "artifact": artifact_ids,
+    }
+    node_ids = module_ids | context_ids
+    for context in board.bounded_contexts:
+        for child_id in context.child_ids:
+            if child_id not in node_ids:
+                msg = f"context child {child_id!r} does not exist"
+                raise ValueError(msg)
+    for artifact in board.artifacts:
+        if artifact.target_id not in board_targets[artifact.target_type]:
+            msg = f"artifact target {artifact.target_id!r} does not exist"
+            raise ValueError(msg)

@@ -56,12 +56,12 @@ export function getHelperLines(
 
   let bestV = threshold + 1;
   let bestH = threshold + 1;
-  let vNode: Rect | null = null;
-  let hNode: Rect | null = null;
+  const neighbours: Rect[] = [];
 
   for (const other of nodes) {
     if (other.id === dragged.id || other.parentId) continue;
     const r = rectAt(other, other.position);
+    neighbours.push(r);
 
     // Vertical guides: align on the x axis (left / right / center / touching).
     const vChecks = [
@@ -76,7 +76,6 @@ export function getHelperLines(
         bestV = c.diff;
         result.vertical = c.line;
         result.snapX = c.snap;
-        vNode = r;
       }
     }
 
@@ -93,42 +92,46 @@ export function getHelperLines(
         bestH = c.diff;
         result.horizontal = c.line;
         result.snapY = c.snap;
-        hNode = r;
       }
     }
   }
 
-  // Distance badge: gap to the neighbour we aligned with, on the cross axis.
+  // Distance badges: adjacent gaps in the aligned row/column while dragging.
   const sx = result.snapX ?? position.x;
   const sy = result.snapY ?? position.y;
   const self = rectAt(dragged, { x: sx, y: sy });
 
-  if (vNode && result.vertical !== undefined) {
-    const gap =
-      self.top >= vNode.bottom
-        ? self.top - vNode.bottom
-        : vNode.top - self.bottom;
-    if (gap > 1) {
-      const midY =
-        self.top >= vNode.bottom
-          ? (vNode.bottom + self.top) / 2
-          : (self.bottom + vNode.top) / 2;
-      result.badges.push({ x: result.vertical, y: midY, value: Math.round(gap) });
-    }
+  if (result.vertical !== undefined) {
+    const column = neighbours.filter((r) => overlaps(self.left, self.right, r.left, r.right));
+    addVerticalGaps(result.badges, [self, ...column], result.vertical);
   }
-  if (hNode && result.horizontal !== undefined) {
-    const gap =
-      self.left >= hNode.right
-        ? self.left - hNode.right
-        : hNode.left - self.right;
-    if (gap > 1) {
-      const midX =
-        self.left >= hNode.right
-          ? (hNode.right + self.left) / 2
-          : (self.right + hNode.left) / 2;
-      result.badges.push({ x: midX, y: result.horizontal, value: Math.round(gap) });
-    }
+  if (result.horizontal !== undefined) {
+    const row = neighbours.filter((r) => overlaps(self.top, self.bottom, r.top, r.bottom));
+    addHorizontalGaps(result.badges, [self, ...row], result.horizontal);
   }
 
   return result;
+}
+
+const overlaps = (aStart: number, aEnd: number, bStart: number, bEnd: number) =>
+  Math.max(aStart, bStart) <= Math.min(aEnd, bEnd);
+
+function addVerticalGaps(badges: DistanceBadge[], rects: Rect[], x: number) {
+  const sorted = [...rects].sort((a, b) => a.top - b.top);
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const top = sorted[i];
+    const bottom = sorted[i + 1];
+    const gap = bottom.top - top.bottom;
+    if (gap > 1) badges.push({ x, y: (top.bottom + bottom.top) / 2, value: Math.round(gap) });
+  }
+}
+
+function addHorizontalGaps(badges: DistanceBadge[], rects: Rect[], y: number) {
+  const sorted = [...rects].sort((a, b) => a.left - b.left);
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const left = sorted[i];
+    const right = sorted[i + 1];
+    const gap = right.left - left.right;
+    if (gap > 1) badges.push({ x: (left.right + right.left) / 2, y, value: Math.round(gap) });
+  }
 }

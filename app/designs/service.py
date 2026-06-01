@@ -4,11 +4,15 @@ from uuid import UUID
 
 from app.designs import repository
 from app.designs.exceptions import DesignNotFoundError
+from app.designs.exports import build_mock_kit_export, build_openapi_export, build_postman_export
 from app.designs.schemas import (
     CanvasUpdateRequest,
     DesignCreateRequest,
     DesignListResponse,
     DesignResponse,
+    MockKitExportResponse,
+    OpenApiExportResponse,
+    PostmanExportResponse,
 )
 
 
@@ -36,3 +40,21 @@ async def update_canvas(design_id: UUID, request: CanvasUpdateRequest) -> Design
     if design is None:
         raise DesignNotFoundError()
     return design
+
+
+async def export_openapi(design_id: UUID) -> OpenApiExportResponse:
+    """Generate an OpenAPI export for a design's HTTP interfaces."""
+    design = await get_design(design_id)
+    return build_openapi_export(design.title, design.canvas)
+
+
+async def export_postman(design_id: UUID) -> PostmanExportResponse:
+    """Generate a Postman collection for a design's HTTP interfaces."""
+    design = await get_design(design_id)
+    return build_postman_export(design.title, design.canvas)
+
+
+async def export_mock_kit(design_id: UUID) -> MockKitExportResponse:
+    """Generate a copyable mock kit for provided interfaces."""
+    design = await get_design(design_id)
+    return build_mock_kit_export(design.canvas)
