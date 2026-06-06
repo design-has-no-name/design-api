@@ -100,7 +100,18 @@ A domain service with exactly one implementation does **not** get a Protocol. Ad
 
 We bound that cost so the separation stays worth it rather than becoming ceremony: when an API schema and a DB model are genuinely identical and there is no reason they would ever diverge — a small lookup table, say — a single model is acceptable, marked with a comment noting the deliberate choice. The default is separation; the exception is small, stable, and documented. The translation lives only in the repository, never in the router or service.
 
-## 4. Async discipline
+## 4. Domain state and derived data
+
+Boundaries are typed (section 1). This section governs how state evolves, and how derived values stay consistent once more than one thing can write them.
+
+- **One canonical representation per fact.** A piece of domain state lives in exactly one authoritative field or type. Denormalized or derived copies are computed from it, never edited in parallel. Two fields holding "the same" fact diverge under concurrency, and reconciling them after the fact costs far more than never splitting them.
+- **Lifecycle status is an explicit state machine.** Define the states, their ordering, and the terminal states in one place, and route every transition through a single guarded function — not assignments scattered across the codebase. Transitions are forward-only unless a backward transition is explicitly defined, and terminal states (delivered, cancelled, archived) are never silently overwritten.
+- **State updates are idempotent and order-independent.** Any path that can run more than once — a webhook, a scheduler, a retry, a re-submission — must produce the same result and must not regress state on a duplicate or late event. This is what makes at-least-once processing safe, which is the only delivery guarantee most real systems offer.
+- **Derived read models are computed once and read everywhere.** When a value is resolved from several inputs (a priority order, a merge), compute it in one place and persist the projection, so every surface reads the same answer. Computing it on the fly in one endpoint while another reads raw state is how a single entity ends up showing three different statuses. The API-schema/DB-model split in section 3 is this same instinct applied to shape; this applies it to derived values.
+
+Rationale: most "the data is inconsistent" bugs are really "the same fact had two homes," or "a projection was computed in one path and not another." Modeling state as one canonical, monotonic, idempotently-updated thing removes the class rather than patching instances.
+
+## 5. Async discipline
 
 FastAPI is async-first, and misusing it silently destroys throughput. These rules are not optional.
 
@@ -111,7 +122,20 @@ FastAPI is async-first, and misusing it silently destroys throughput. These rule
 
 Rationale matters here because the cost is invisible until load: the default Starlette threadpool is small, and saturating it slows every sync route in the app.
 
-## 5. The agent layer
+## 6. Resilience and external dependencies
+
+Async discipline (section 5) keeps the event loop healthy. This section keeps the app healthy when something it depends on is slow, flaky, or down. We wrap an LLM and call third-party services, so a dependency failing is a normal operating condition, not an exception.
+
+- **Every outbound call has an explicit timeout.** Model calls, HTTP clients, the database, any scraper. An unbounded wait turns one slow dependency into a stalled worker and, under load, a stalled service. A call without a timeout is a review rejection.
+- **Never block a user-facing request on slow or unreliable work.** Tier work by cost and reliability. Fast and reliable (a sub-second lookup) may run in-band. Slow or flaky — a multi-second scrape, a headless browser, a captcha solve, a long agent loop — runs as a background job, and the request returns an explicit "pending" state the client resolves later. "Slow but correct" in the request path is a false economy: it couples latency to the dependency's worst case and still fails when the dependency does.
+- **Retries are bounded, backed off, and idempotent.** Retry only transient failures, with a capped attempt count and jittered backoff. Never blind-retry a non-idempotent action. On exhaustion, surface a clean terminal error rather than looping and burning cost. This generalizes the agent's "retry once on structured-output failure, then surface" rule in section 7.
+- **Isolate failure domains.** A slow dependency must not exhaust a pool that healthy requests share — the threadpool note in section 5 is one instance. Give expensive or unreliable work its own bounded concurrency.
+- **Background and scheduled jobs are idempotent, bounded, and observable.** A scheduled job processes a bounded batch, is safe to run twice, logs what it processed and skipped, and never silently caps coverage. If it drops work (top-N, a rate limit), it says so.
+- **Degrade honestly.** When a value cannot be obtained, represent "unknown" explicitly in the model and the response. We never fabricate a plausible value to fill a field. A truthful "not available yet" is correct; an invented value is a bug that looks like a feature.
+
+Rationale: these are the standard stability patterns — timeouts, fail-fast, bulkheads, bounded retries. Their cost is invisible until a dependency degrades, at which point its absence takes the whole service down with it.
+
+## 7. The agent layer
 
 This is where we differ most from a normal backend, and where the strictest discipline applies.
 
@@ -125,7 +149,7 @@ This is where we differ most from a normal backend, and where the strictest disc
 
 **Context is a finite resource, managed deliberately.** Following Anthropic's context-engineering guidance, we don't dump the entire canvas and conversation into every call. We pass the relevant slice. What's relevant is a deliberate decision in `runner.py`, documented, not accidental.
 
-## 6. Eval-driven development for the agent
+## 8. Eval-driven development for the agent
 
 This is a hard gate, not a nicety. Static unit tests cannot catch agent regressions because the same input can produce different outputs, and a small prompt change can break tool-calling in subtle ways.
 
@@ -135,7 +159,7 @@ This is a hard gate, not a nicety. Static unit tests cannot catch agent regressi
 - **We evaluate across at least output quality, and tool-call trajectory.** Cost and latency are tracked as the suite matures. Production agent evaluation in the field averages around three evaluation types per task — we start with two and grow.
 - **Five canonical scenarios are the baseline suite from day one:** URL shortener, real-time chat, payment ledger, AI agent platform, vessel tracking. Every agent change runs against all five.
 
-## 7. Error handling
+## 9. Error handling
 
 **Result objects for expected failures, exceptions for the unexpected.** A malformed model output, a missing pattern, a timed-out session, a not-found design — these are things a user can legitimately hit, and they return structured error objects the API layer renders cleanly. Reserve raised exceptions for "this should never happen" invariants.
 
@@ -145,15 +169,28 @@ This is a hard gate, not a nicety. Static unit tests cannot catch agent regressi
 
 **Never leak internals in error messages.** Stack traces, model prompts, and design content never appear in a client-facing error. They go to structured logs, not the response.
 
-## 8. API design
+## 10. API design
 
 - **Versioned from the first commit.** All routes under `/api/v1/`. Versioning is cheap now and saves a breaking-change crisis later.
 - **RESTful resource naming.** Plural nouns (`/api/v1/designs`, `/api/v1/patterns`). Verbs live in HTTP methods, not paths. The one allowed exception is genuinely action-shaped endpoints (`/api/v1/designs/{id}/fork`), used sparingly.
 - **Correct status codes.** 200/201/204 for success by semantics, 400 for client validation, 401/403 for auth, 404 for missing, 409 for conflict, 422 for semantic validation, 5xx only for genuine server faults.
 - **Every endpoint declares a `response_model`.** Responses are validated on the way out, not just trusted.
 - **List endpoints paginate from day one.** No unbounded list responses. Cursor-based pagination preferred for anything that grows.
+- **Field types are honest and stable.** A response field is its declared scalar type or null, never sometimes-a-scalar-and-sometimes-an-object. Don't ship a structured object in a field a client renders as a scalar, and don't design clients to fall back across shapes. Strict `response_model`s enforce most of this; the rule is the intent behind them.
+- **Never fabricate data to fill a response.** Unknown is an explicit null or status field, not a plausible default. A made-up value is indistinguishable from a real one to the client, which is worse than an honest absence.
 
-## 9. File and function size limits
+## 11. Database and schema evolution
+
+The schema outlives any single deploy and is shared with whatever is already running against it. We change it as carefully as a public API.
+
+- **Every schema change is a reviewed, reversible migration, run in CI against a real database.** CI executes the full migration chain on a throwaway instance on every PR, so a migration that fails on a populated or differently-shaped database is caught before deploy, not during it.
+- **Expand, migrate, contract (parallel change) for anything a running system or client depends on.** Add the new shape, backfill, keep the old shape working through at least one release, then remove it. A breaking rename or type change in a single step is a rejection.
+- **Keep a backward-compatible shim during a transition, and remove it deliberately.** A deprecated field that still returns the new value keeps clients alive across the cutover; it gets a removal date or a tracking issue, not permanent residence.
+- **Know the database's migration footguns, and test the shapes that exist in the wild.** PostgreSQL cannot use a newly added enum value in the same transaction that adds it; a long-lived production database can differ from a fresh one in column type or constraints. Verify migrations against both.
+
+Cross-reference: section 3's API-schema/DB-model separation is what keeps a migration from rippling into the client contract.
+
+## 12. File and function size limits
 
 These limits exist to catch *tangled* implementations — multiple responsibilities crammed into one place — not to break deep modules into shallow ones. Read section 1's depth principle alongside this: the thing we keep small is the interface, and a deep module is allowed a large implementation. So the limits split into two kinds.
 
@@ -169,12 +206,12 @@ These limits exist to catch *tangled* implementations — multiple responsibilit
 
 Carve-outs: test files and generated migration files are exempt from all of these. Where a function genuinely needs to exceed a hard limit, it takes an inline ignore with a justification comment, making the exception visible and reviewable rather than silent.
 
-## 10. Tooling and enforcement
+## 13. Tooling and enforcement
 
 The toolchain is the enforcement mechanism. If it isn't checked by a tool, it isn't a standard, it's a hope. Everything in this section either passes or fails CI; nothing here relies on remembering to do it.
 
 - **uv** for dependency and environment management. One tool, fast, reproducible. Lockfile committed and required to be in sync.
-- **ruff** for linting and formatting. Rule set at minimum: `E, W, F, I, B, UP, S, SIM, RUF, C90, D, T20, ASYNC`. What these buy us: `S` is the Bandit security subset, `C90` is complexity, `D` is docstring presence on public APIs, `T20` bans stray `print`, `ASYNC` catches blocking calls in async contexts (directly enforcing section 4). Tests get per-file ignores for assert and docstring rules. The function-length and complexity limits (section 9) are hard failures here; the file-length limit is reported as a non-failing warning that surfaces the file for the reviewer's depth question.
+- **ruff** for linting and formatting. Rule set at minimum: `E, W, F, I, B, UP, S, SIM, RUF, C90, D, T20, ASYNC`. What these buy us: `S` is the Bandit security subset, `C90` is complexity, `D` is docstring presence on public APIs, `T20` bans stray `print`, `ASYNC` catches blocking calls in async contexts (directly enforcing section 5). Tests get per-file ignores for assert and docstring rules. The function-length and complexity limits (section 12) are hard failures here; the file-length limit is reported as a non-failing warning that surfaces the file for the reviewer's depth question.
 - **mypy** strict mode in CI. Core modules (`app/agent/*`, every `schemas.py`, `app/models.py`) get the maximal settings including `disallow_any_generics`. Untyped code fails the build.
 - **import-linter** enforces the architectural boundaries that ruff can't see: no ADK/`google` imports outside `app/agent/`, no cross-domain imports that bypass a domain's service interface, and no direct database imports outside a `repository.py`. Services are still allowed to call repositories; the forbidden edge is importing `app.database` anywhere else. This is the machine version of section 2's hardest rules.
 - **bandit** as a full security pass in CI, supplementing ruff's `S` subset.
@@ -182,35 +219,39 @@ The toolchain is the enforcement mechanism. If it isn't checked by a tool, it is
 - **gitleaks** scans both staged changes (pre-commit) and full history (CI) to block committed secrets. A leaked key is a security incident; we stop it at the door.
 - **commitlint** (or equivalent) enforces Conventional Commits format on every commit message.
 - **coverage gate**: CI fails if coverage on core modules (`app/agent/`, domain `service.py` and `repository.py` files) drops below an agreed threshold. We don't gate the whole repo on a percentage, but the core is non-negotiable.
-- **DeepTeam OWASP red-team suite** runs the prompt-injection and sensitive-information-disclosure categories against the agent on a schedule (not every PR — it's slow and costs tokens), wired to the OWASP LLM Top 10 categories. This is how we keep section 13's agent-security rules honest over time rather than assuming they hold.
+- **DeepTeam OWASP red-team suite** runs the prompt-injection and sensitive-information-disclosure categories against the agent on a schedule (not every PR — it's slow and costs tokens), wired to the OWASP LLM Top 10 categories. This is how we keep section 16's agent-security rules honest over time rather than assuming they hold.
 - **pre-commit hooks** run the fast subset locally: ruff, ruff-format, mypy on staged files, gitleaks, commit-message lint, and the hygiene hooks (merge-conflict, end-of-file, trailing-whitespace, valid yaml/toml/json). A contributor cannot commit code that fails these.
 
 CI is the source of truth. Pre-commit is the fast local mirror of it. They must not drift — the same tool versions are pinned in both, and updating one without the other is itself a reviewable change.
 
-## 11. Testing
+## 14. Testing
 
 Three tiers, distinct purposes:
 
 - **Unit and integration tests** (`tests/`) mock the model. They are fast, free, deterministic, and must be green on every PR. They never make real model calls — mocking the model keeps the loop fast and the cost zero.
-- **Eval tests** (`app/agent/evals/`) hit a real model, cost tokens, and are not part of the fast loop. They gate agent-touching PRs (see section 6).
+- **Eval tests** (`app/agent/evals/`) hit a real model, cost tokens, and are not part of the fast loop. They gate agent-touching PRs (see section 8).
 - **Contract tests** verify the API response shapes the frontend depends on. When the shared schema changes, these catch the break.
 
-Coverage: we don't worship a percentage globally, but core domain services and the agent runner interface have an enforced floor (section 10). A PR that drops coverage on a core module fails CI, not just review.
+Coverage: we don't worship a percentage globally, but core domain services and the agent runner interface have an enforced floor (section 13). A PR that drops coverage on a core module fails CI, not just review.
 
 Test discipline: `TestClient` plus pytest for endpoints, dependency overrides to isolate, fixtures scoped close to their domain. Tests mock at the boundary, not three layers deep.
 
-## 12. Observability
+Debugging discipline: reproduce in a parity environment and fix the root cause, not the symptom. Before changing code, confirm *where* the defect is — "the data is wrong" and "the data is right but a stale projection is served" need different fixes. Dev/prod parity (same containers, same migrations) is what makes a reproduction trustworthy.
+
+## 15. Observability
 
 - **Structured logging (JSON), never `print`.** Ruff's `T20` rules flag stray prints. Logs carry request ID, and for agent calls: prompt version, model name, token counts, latency, and trajectory — but never raw design content unless the user has opted into telemetry.
 - **OpenTelemetry tracing** via ADK's built-in instrumentation, exported to a configurable sink (console in dev; Langfuse, Arize, or Phoenix in production — all support OTel). Self-hosters keep their telemetry in their own infrastructure.
 - **The agent's decision chain is traceable end to end.** When the agent does something surprising, we must be able to see exactly what it saw and which tools it called, or debugging is impossible. This is a hard requirement, not a nice-to-have.
 - **Log the data needed for audit and improvement:** prompts, outputs, prompt versions, model, user feedback signals. Privacy-respecting by default; design content is opt-in.
+- **Trace a value across its whole pipeline, not only per call.** For a value that is produced, transformed, persisted, and displayed across modules, emit one consistent, greppable event at each stage (a canonical `key=value` log line), so "where did it diverge?" is a grep, not an investigation.
+- **Log the negative space.** Log when expected data is absent — an empty result, a skipped item, an identity that failed to resolve. Silent gaps read as success, and the absence is frequently the signal you needed.
 
-## 13. Security
+## 16. Security
 
 Our backend sits at the intersection of three threat models, and we are subject to all three OWASP frameworks that cover them. We name them explicitly because "be secure" is not a standard; mapping to a published, peer-reviewed checklist is.
 
-### 13.1 Web API surface — OWASP API Security Top 10
+### 16.1 Web API surface — OWASP API Security Top 10
 
 We are a REST API, so the classic API risks apply first.
 
@@ -220,7 +261,7 @@ We are a REST API, so the classic API risks apply first.
 - **No mass assignment.** Pydantic models with `extra="forbid"` mean a client cannot set fields it shouldn't by stuffing extra keys into a request body. The typed-boundary rule doubles as a mass-assignment defense.
 - **Parameterized queries only.** No string-built SQL, ever. The ORM handles this; any raw SQL requires review and bound parameters.
 
-### 13.2 LLM surface — OWASP LLM Top 10 (2025)
+### 16.2 LLM surface — OWASP LLM Top 10 (2025)
 
 We wrap an LLM, so these apply directly. The mechanism behind the top risk matters: an LLM processes instructions and data in the same channel, so an attacker can craft input the model reads as a new instruction rather than as content to process. Our agent ingests untrusted input — canvas text the user types, and later GitHub issue threads — so this is not theoretical.
 
@@ -228,9 +269,9 @@ We wrap an LLM, so these apply directly. The mechanism behind the top risk matte
 - **Sensitive information disclosure (LLM02).** The agent's outputs are scanned so that system prompts, other tenants' data, and internal identifiers never leak into a response. System prompt content is never echoed back to the user. This pairs with the API-layer rule that internals never appear in error messages.
 - **Insecure output handling.** We treat LLM output as untrusted data and apply the same validation we apply to any external input. The agent's proposed canvas edits are validated Pydantic models, never executed or trusted blindly. The model cannot produce an action; it can only propose a structured edit that our validated code applies.
 - **System prompt leakage (LLM07, new in 2025).** We assume the system prompt is not secret and never put anything in it that would be harmful if extracted — no credentials, no secret business logic, no other-user data. Real incidents drove this onto the list; we design as if leakage will happen.
-- **Unbounded consumption.** Covered by the rate limiting and per-request token ceilings in 13.1, plus a hard cap on agent loop iterations so a single request cannot spiral.
+- **Unbounded consumption.** Covered by the rate limiting and per-request token ceilings in 16.1, plus a hard cap on agent loop iterations so a single request cannot spiral.
 
-### 13.3 Agent surface — OWASP Top 10 for Agentic Applications (2026)
+### 16.3 Agent surface — OWASP Top 10 for Agentic Applications (2026)
 
 This is the newest framework and the most relevant, because an agent that proposes actions has a fundamentally larger attack surface than a model that only answers. The organizing principle, which we adopt by name:
 
@@ -241,14 +282,14 @@ This is the newest framework and the most relevant, because an agent that propos
 - **Bounded autonomy.** A hard limit on reasoning/tool-call iterations per request. An agent cannot loop indefinitely, and a cost ceiling halts a runaway before it becomes an incident.
 - **When multi-agent arrives (the critic sub-agent), inter-agent trust is not assumed.** Documented real-world attacks show one compromised agent manipulating another across a session. Sub-agents validate each other's outputs rather than trusting them by default.
 
-### 13.4 Baseline hygiene (applies across all three)
+### 16.4 Baseline hygiene (applies across all three)
 
 - **Secrets only from environment, never in code or git.** Enforced by gitleaks on staged changes and full history. `.env` is gitignored; `.env.example` documents keys with no values.
 - **Input validation at every boundary** via Pydantic, which closes the most common injection vectors by construction.
 - **Dependencies scanned and pinned.** pip-audit in CI, lockfile committed, updates are deliberate reviewed PRs. Supply chain is a top-three risk in both the API and LLM frameworks.
-- **Red-teaming is automated.** The DeepTeam OWASP suite (section 10) periodically attacks the agent with the LLM Top 10 categories so our 13.2 and 13.3 claims are tested, not assumed.
+- **Red-teaming is automated.** The DeepTeam OWASP suite (section 13) periodically attacks the agent with the LLM Top 10 categories so our 16.2 and 16.3 claims are tested, not assumed.
 
-## 14. Git and PR discipline
+## 17. Git and PR discipline
 
 - **Conventional Commits, enforced** by a commit-message hook. `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`. This keeps history readable and lets us automate changelogs and versioning later.
 - **Branch from `main`**, named `feat/...` or `fix/...`. `main` is protected: no direct pushes.
@@ -256,8 +297,9 @@ This is the newest framework and the most relevant, because an agent that propos
 - **Every PR passes the full CI gate** — ruff (including complexity, docstrings, async, size), mypy strict, import-linter, bandit, pip-audit, gitleaks, commit lint, `tests/`, and the coverage floor on core modules. Agent-touching PRs additionally show evals green.
 - **Every non-trivial PR is linked to an issue** agreed in advance. We discuss approach before code for anything beyond a small fix.
 - **At least one review approval to merge.** Even for the two of us early on — the second pair of eyes is the point, and it sets the norm before contributors arrive.
+- **Non-trivial design decisions get a short Architecture Decision Record (ADR).** The issue and PR record *what* changed; the ADR records *why this option and not the alternatives*, with the tradeoffs, so the reasoning survives the people who made it. ADRs live in `docs/adr/`, are numbered and immutable once accepted, and a superseding decision is a new ADR that references the old one.
 
-## 15. How this document changes
+## 18. How this document changes
 
 This is a living document, versioned in the repo. To change a standard: open a PR against this file, state the rule you're changing and why its rationale no longer holds, and get review. We'd rather change a rule deliberately than let the codebase quietly drift away from a rule everyone has stopped following. Drift is the enemy; explicit change is healthy.
 
@@ -279,3 +321,9 @@ The conventions here are drawn from, and adapted to our specific product, the fo
 - OWASP Top 10 for LLM Applications (2025) — prompt injection, sensitive information disclosure, insecure output handling, system prompt leakage, unbounded consumption.
 - OWASP Top 10 for Agentic Applications (2026) — least agency, bounded tool blast radius, tool misuse, identity and privilege abuse, inter-agent trust.
 - DeepTeam (Confident AI) — automated OWASP LLM red-teaming wired into the eval pipeline.
+- Michael Nygard, *Release It!* — stability patterns: timeouts, circuit breaker, bulkhead, fail fast.
+- AWS Builders' Library, "Timeouts, retries, and backoff with jitter" — bounded, jittered retry discipline.
+- Scott Ambler & Pramod Sadalage, *Refactoring Databases*; Martin Fowler, "Evolutionary Database Design" and "ParallelChange" — expand/contract schema migration.
+- Martin Fowler, "CQRS" and "Reporting Database"; Martin Kleppmann, *Designing Data-Intensive Applications* — derived read models, idempotency, ordering, at-least-once processing.
+- Michael Nygard, "Documenting Architecture Decisions"; adr.github.io — lightweight architecture decision records.
+- Stripe, "Canonical log lines"; The Twelve-Factor App — pipeline-oriented structured logging, dev/prod parity, logs as event streams.
